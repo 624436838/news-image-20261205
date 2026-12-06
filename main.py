@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""One-image summary of world news for Saturday 5 December 2026.
+"""One-page summary of the world's news for Friday 5 December 2026.
 
-Pure Python 3 standard library only: no network, no dependencies.
-Builds a 1024x1024 PNG with a header and six story panels, each with a
-hand-drawn pictogram, a headline and one line of subtext.
+Pure Python 3 standard library: no network access, no third-party
+packages. Renders a 1024x1024 PNG with a masthead and six story cards,
+each with a hand-drawn pictogram, a headline and a one-line deck.
 
 Usage:
     python3 main.py [output-path]     # default: /output/entry.png
@@ -13,291 +13,289 @@ import struct
 import sys
 import zlib
 
-WIDTH = 1024
-HEIGHT = 1024
+W = 1024
+H = 1024
 DEFAULT_OUTPUT = "/output/entry.png"
 
 # ---------------------------------------------------------------------------
-# Colours
+# Palette
 # ---------------------------------------------------------------------------
-INK = (20, 33, 61)          # dark navy, headline text
-BODY = (74, 85, 104)        # slate grey, subtext
-PAPER = (250, 249, 246)     # warm off-white page background
-CARD = (255, 255, 255)      # panel background
-LINE = (203, 213, 225)      # panel border
-HEADER_BG = (16, 35, 63)    # deep navy header
-HEADER_FG = (255, 255, 255)
-GOLD = (242, 193, 78)       # accent rule under the header
-RED = (198, 40, 40)         # falling-market / danger accent
+PAL = {
+    "ink": (20, 33, 61),        # dark navy, headlines
+    "body": (74, 85, 104),      # slate grey, deck text
+    "paper": (250, 249, 246),   # warm off-white page
+    "card": (255, 255, 255),    # story card background
+    "line": (203, 213, 225),    # card border / divider
+    "header": (16, 35, 63),     # deep navy masthead
+    "header_text": (255, 255, 255),
+    "gold": (242, 193, 78),     # masthead rule and date line
+    "red": (198, 40, 40),       # falling-market accent
+}
 
 # ---------------------------------------------------------------------------
 # 5x7 bitmap font
 #
-# Every glyph is 7 rows of 5 cells; '#' is a filled cell, '.' is empty.
-# All text in the image is rendered in capitals through this table, so
-# only capitals, digits and the punctuation the copy needs are defined.
+# Each glyph is one string: seven rows of five cells joined with "/".
+# "#" is a filled cell, "." is empty. All copy is rendered in capitals,
+# so only capitals, digits and the punctuation the copy needs are here.
 # ---------------------------------------------------------------------------
-FONT = {
-    "A": ("..#..", ".#.#.", "#...#", "#...#", "#####", "#...#", "#...#"),
-    "B": ("####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."),
-    "C": (".####", "#....", "#....", "#....", "#....", "#....", ".####"),
-    "D": ("####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."),
-    "E": ("#####", "#....", "#....", "####.", "#....", "#....", "#####"),
-    "F": ("#####", "#....", "#....", "####.", "#....", "#....", "#...."),
-    "G": (".####", "#....", "#....", "#.###", "#...#", "#...#", ".###."),
-    "H": ("#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"),
-    "I": (".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."),
-    "J": ("..###", "...#.", "...#.", "...#.", "...#.", "#..#.", ".##.."),
-    "K": ("#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"),
-    "L": ("#....", "#....", "#....", "#....", "#....", "#....", "#####"),
-    "M": ("#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"),
-    "N": ("#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#", "#...#"),
-    "O": (".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."),
-    "P": ("####.", "#...#", "#...#", "####.", "#....", "#....", "#...."),
-    "Q": (".###.", "#...#", "#...#", "#...#", "#.#.#", "#..#.", ".##.#"),
-    "R": ("####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"),
-    "S": (".####", "#....", "#....", ".###.", "....#", "....#", "####."),
-    "T": ("#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."),
-    "U": ("#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."),
-    "V": ("#...#", "#...#", "#...#", "#...#", "#...#", ".#.#.", "..#.."),
-    "W": ("#...#", "#...#", "#...#", "#.#.#", "#.#.#", "##.##", "#...#"),
-    "X": ("#...#", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", "#...#"),
-    "Y": ("#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."),
-    "Z": ("#####", "....#", "...#.", "..#..", ".#...", "#....", "#####"),
-    "0": (".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."),
-    "1": ("..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."),
-    "2": (".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"),
-    "3": ("####.", "....#", "....#", ".###.", "....#", "....#", "####."),
-    "4": ("...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."),
-    "5": ("#####", "#....", "####.", "....#", "....#", "#...#", ".###."),
-    "6": (".###.", "#....", "#....", "####.", "#...#", "#...#", ".###."),
-    "7": ("#####", "....#", "...#.", "..#..", "..#..", "..#..", "..#.."),
-    "8": (".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."),
-    "9": (".###.", "#...#", "#...#", ".####", "....#", "....#", ".###."),
-    " ": (".....", ".....", ".....", ".....", ".....", ".....", "....."),
-    ":": (".....", ".##..", ".##..", ".....", ".##..", ".##..", "....."),
-    ".": (".....", ".....", ".....", ".....", ".....", ".##..", ".##.."),
-    ",": (".....", ".....", ".....", ".....", ".##..", ".##..", ".#..."),
-    "'": ("..#..", "..#..", ".#...", ".....", ".....", ".....", "....."),
-    "-": (".....", ".....", ".....", "#####", ".....", ".....", "....."),
-    "$": ("..#..", ".####", "#.#.#", ".###.", "..#.#", "####.", "..#.."),
-    "%": ("#...#", "#..#.", "...#.", "..#..", ".#...", "#..#.", "#...#"),
-    "!": ("..#..", "..#..", "..#..", "..#..", "..#..", ".....", "..#.."),
-    "?": (".###.", "#...#", "....#", "...#.", "..#..", ".....", "..#.."),
-    "(": ("...#.", "..#..", ".#...", ".#...", ".#...", "..#..", "...#."),
-    ")": (".#...", "..#..", "...#.", "...#.", "...#.", "..#..", ".#..."),
-    "/": ("....#", "...#.", "...#.", "..#..", ".#...", ".#...", "#...."),
+_GLYPHS = {
+    "A": "..#../.#.#./#...#/#...#/#####/#...#/#...#",
+    "B": "####./#...#/#...#/####./#...#/#...#/####.",
+    "C": ".####/#..../#..../#..../#..../#..../.####",
+    "D": "####./#...#/#...#/#...#/#...#/#...#/####.",
+    "E": "#####/#..../#..../####./#..../#..../#####",
+    "F": "#####/#..../#..../####./#..../#..../#....",
+    "G": ".####/#..../#..../#.###/#...#/#...#/.###.",
+    "H": "#...#/#...#/#...#/#####/#...#/#...#/#...#",
+    "I": ".###./..#../..#../..#../..#../..#../.###.",
+    "J": "..###/...#./...#./...#./...#./#..#./.##..",
+    "K": "#...#/#..#./#.#../##.../#.#../#..#./#...#",
+    "L": "#..../#..../#..../#..../#..../#..../#####",
+    "M": "#...#/##.##/#.#.#/#.#.#/#...#/#...#/#...#",
+    "N": "#...#/##..#/#.#.#/#..##/#...#/#...#/#...#",
+    "O": ".###./#...#/#...#/#...#/#...#/#...#/.###.",
+    "P": "####./#...#/#...#/####./#..../#..../#....",
+    "Q": ".###./#...#/#...#/#...#/#.#.#/#..#./.##.#",
+    "R": "####./#...#/#...#/####./#.#../#..#./#...#",
+    "S": ".####/#..../#..../.###./....#/....#/####.",
+    "T": "#####/..#../..#../..#../..#../..#../..#..",
+    "U": "#...#/#...#/#...#/#...#/#...#/#...#/.###.",
+    "V": "#...#/#...#/#...#/#...#/#...#/.#.#./..#..",
+    "W": "#...#/#...#/#...#/#.#.#/#.#.#/##.##/#...#",
+    "X": "#...#/#...#/.#.#./..#../.#.#./#...#/#...#",
+    "Y": "#...#/#...#/.#.#./..#../..#../..#../..#..",
+    "Z": "#####/....#/...#./..#../.#.../#..../#####",
+    "0": ".###./#...#/#..##/#.#.#/##..#/#...#/.###.",
+    "1": "..#../.##../..#../..#../..#../..#../.###.",
+    "2": ".###./#...#/....#/...#./..#../.#.../#####",
+    "3": "####./....#/....#/.###./....#/....#/####.",
+    "4": "...#./..##./.#.#./#..#./#####/...#./...#.",
+    "5": "#####/#..../####./....#/....#/#...#/.###.",
+    "6": ".###./#..../#..../####./#...#/#...#/.###.",
+    "7": "#####/....#/...#./..#../..#../..#../..#..",
+    "8": ".###./#...#/#...#/.###./#...#/#...#/.###.",
+    "9": ".###./#...#/#...#/.####/....#/....#/.###.",
+    " ": "...../...../...../...../...../...../.....",
+    ":": "...../.##../.##../...../.##../.##../.....",
+    ".": "...../...../...../...../...../.##../.##..",
+    ",": "...../...../...../...../.##../.##../.#...",
+    "'": "..#../..#../.#.../...../...../...../.....",
+    "-": "...../...../...../#####/...../...../.....",
+    "$": "..#../.####/#.#.#/.###./..#.#/####./..#..",
+    "%": "#...#/#..#./...#./..#../.#.../#..#./#...#",
+    "!": "..#../..#../..#../..#../..#../...../..#..",
+    "?": ".###./#...#/....#/...#./..#../...../..#..",
+    "(": "...#./..#../.#.../.#.../.#.../..#../...#.",
+    ")": ".#.../..#../...#./...#./...#./..#../.#...",
+    "/": "....#/...#./...#./..#../.#.../.#.../#....",
 }
 
 
-def glyph_width(scale):
-    """Advance width of one character at the given pixel scale."""
-    return 5 * scale + scale
+def _rows(ch):
+    """The seven bitmap rows for one character (blank for unknowns)."""
+    return _GLYPHS.get(ch.upper(), _GLYPHS[" "]).split("/")
 
-
-def text_width(text, scale):
-    """Pixel width of a string at the given scale (no trailing gap)."""
-    if not text:
-        return 0
-    return len(text) * glyph_width(scale) - scale
-
-
-def draw_text(pix, x, y, text, scale, colour):
-    """Draw upper-cased text with its top-left corner at (x, y)."""
-    cx = x
-    for ch in text.upper():
-        rows = FONT.get(ch, FONT[" "])
-        for row_i, row in enumerate(rows):
-            for col_i, cell in enumerate(row):
-                if cell == "#":
-                    fill_rect(
-                        pix,
-                        cx + col_i * scale,
-                        y + row_i * scale,
-                        scale,
-                        scale,
-                        colour,
-                    )
-        cx += glyph_width(scale)
-    return cx
-
-
-def wrap_text(text, max_width, scale):
-    """Greedy word wrap; returns a list of lines fitting max_width."""
-    lines = []
-    for paragraph in text.split("\n"):
-        words = paragraph.split()
-        current = ""
-        for word in words:
-            trial = word if not current else current + " " + word
-            if text_width(trial, scale) <= max_width or not current:
-                current = trial
-            else:
-                lines.append(current)
-                current = word
-        if current:
-            lines.append(current)
-    return lines
 
 # ---------------------------------------------------------------------------
-# Canvas primitives (pixels live in one flat RGB bytearray)
+# Canvas — one flat RGB bytearray plus the drawing verbs used below
 # ---------------------------------------------------------------------------
+class Canvas:
+    def __init__(self, width, height, background):
+        self.width = width
+        self.height = height
+        self.pixels = bytearray(width * height * 3)
+        self.fill(0, 0, width, height, background)
 
-def new_canvas():
-    pix = bytearray(WIDTH * HEIGHT * 3)
-    fill_rect(pix, 0, 0, WIDTH, HEIGHT, PAPER)
-    return pix
+    def put(self, x, y, rgb):
+        if 0 <= x < self.width and 0 <= y < self.height:
+            i = (y * self.width + x) * 3
+            self.pixels[i:i + 3] = bytes(rgb)
 
+    def fill(self, x, y, w, h, rgb):
+        """Solid rectangle, clipped to the canvas."""
+        x0, y0 = max(x, 0), max(y, 0)
+        x1, y1 = min(x + w, self.width), min(y + h, self.height)
+        for yy in range(y0, y1):
+            base = (yy * self.width + x0) * 3
+            for xx in range(x0, x1):
+                i = base + (xx - x0) * 3
+                self.pixels[i], self.pixels[i + 1], self.pixels[i + 2] = rgb
 
-def set_pixel(pix, x, y, colour):
-    if 0 <= x < WIDTH and 0 <= y < HEIGHT:
-        i = (y * WIDTH + x) * 3
-        pix[i], pix[i + 1], pix[i + 2] = colour
+    def frame(self, x, y, w, h, rgb, thick=2):
+        """Rectangle outline of the given thickness."""
+        self.fill(x, y, w, thick, rgb)
+        self.fill(x, y + h - thick, w, thick, rgb)
+        self.fill(x, y, thick, h, rgb)
+        self.fill(x + w - thick, y, thick, h, rgb)
 
+    def stroke(self, x0, y0, x1, y1, rgb, thick=3):
+        """Bresenham line with a square brush of the given thickness."""
+        dx, dy = abs(x1 - x0), abs(y1 - y0)
+        sx = 1 if x0 < x1 else -1
+        sy = 1 if y0 < y1 else -1
+        err = dx - dy
+        half = thick // 2
+        while True:
+            self.fill(x0 - half, y0 - half, thick, thick, rgb)
+            if x0 == x1 and y0 == y1:
+                break
+            e2 = 2 * err
+            if e2 > -dy:
+                err -= dy
+                x0 += sx
+            if e2 < dx:
+                err += dx
+                y0 += sy
 
-def fill_rect(pix, x, y, w, h, colour):
-    x0, y0 = max(x, 0), max(y, 0)
-    x1, y1 = min(x + w, WIDTH), min(y + h, HEIGHT)
-    r, g, b = colour
-    for yy in range(y0, y1):
-        base = (yy * WIDTH + x0) * 3
-        for xx in range(x0, x1):
-            i = base + (xx - x0) * 3
-            pix[i], pix[i + 1], pix[i + 2] = r, g, b
-
-
-def rect_outline(pix, x, y, w, h, colour, thick=2):
-    fill_rect(pix, x, y, w, thick, colour)
-    fill_rect(pix, x, y + h - thick, w, thick, colour)
-    fill_rect(pix, x, y, thick, h, colour)
-    fill_rect(pix, x + w - thick, y, thick, h, colour)
-
-
-def draw_line(pix, x0, y0, x1, y1, colour, thick=3):
-    """Bresenham line with a square brush of the given thickness."""
-    dx, dy = abs(x1 - x0), abs(y1 - y0)
-    sx = 1 if x0 < x1 else -1
-    sy = 1 if y0 < y1 else -1
-    err = dx - dy
-    half = thick // 2
-    while True:
-        fill_rect(pix, x0 - half, y0 - half, thick, thick, colour)
-        if x0 == x1 and y0 == y1:
-            break
-        e2 = 2 * err
-        if e2 > -dy:
-            err -= dy
-            x0 += sx
-        if e2 < dx:
-            err += dx
-            y0 += sy
-
-
-def draw_circle(pix, cx, cy, r, colour, thick=4, filled=False):
-    if filled:
+    def disc(self, cx, cy, r, rgb):
+        """Filled circle, scanline by scanline."""
         for yy in range(cy - r, cy + r + 1):
             half_w = int((r * r - (yy - cy) ** 2) ** 0.5)
-            fill_rect(pix, cx - half_w, yy, half_w * 2 + 1, 1, colour)
-        return
-    x, y, d = 0, r, 3 - 2 * r
-    while x <= y:
-        for px_, py_ in (
-            (cx + x, cy + y), (cx - x, cy + y), (cx + x, cy - y),
-            (cx - x, cy - y), (cx + y, cy + x), (cx - y, cy + x),
-            (cx + y, cy - x), (cx - y, cy - x),
-        ):
-            fill_rect(pix, px_ - thick // 2, py_ - thick // 2,
-                      thick, thick, colour)
-        if d < 0:
-            d += 4 * x + 6
-        else:
-            d += 4 * (x - y) + 10
-            y -= 1
-        x += 1
+            self.fill(cx - half_w, yy, half_w * 2 + 1, 1, rgb)
+
+    def ring(self, cx, cy, r, rgb, thick=4):
+        """Circle outline via the midpoint algorithm."""
+        x, y, d = 0, r, 3 - 2 * r
+        while x <= y:
+            for px_, py_ in (
+                (cx + x, cy + y), (cx - x, cy + y),
+                (cx + x, cy - y), (cx - x, cy - y),
+                (cx + y, cy + x), (cx - y, cy + x),
+                (cx + y, cy - x), (cx - y, cy - x),
+            ):
+                self.fill(px_ - thick // 2, py_ - thick // 2,
+                          thick, thick, rgb)
+            if d < 0:
+                d += 4 * x + 6
+            else:
+                d += 4 * (x - y) + 10
+                y -= 1
+            x += 1
+
+    def glyph(self, x, y, ch, scale, rgb):
+        """One bitmap character with its top-left corner at (x, y)."""
+        for row_i, row in enumerate(_rows(ch)):
+            for col_i, cell in enumerate(row):
+                if cell == "#":
+                    self.fill(x + col_i * scale, y + row_i * scale,
+                              scale, scale, rgb)
+
+    def text(self, x, y, s, scale, rgb):
+        """Upper-cased string; returns the x just past its last glyph."""
+        cx = x
+        for ch in s.upper():
+            self.glyph(cx, y, ch, scale, rgb)
+            cx += 6 * scale
+        return cx
+
+    @staticmethod
+    def measure(s, scale):
+        """Pixel width of a string at the given scale (no trailing gap)."""
+        if not s:
+            return 0
+        return len(s) * 6 * scale - scale
+
+    def wrap(self, s, max_width, scale):
+        """Greedy word wrap; returns the lines that fit max_width."""
+        lines = []
+        for paragraph in s.split("\n"):
+            words = paragraph.split()
+            current = ""
+            for word in words:
+                trial = word if not current else current + " " + word
+                if self.measure(trial, scale) <= max_width or not current:
+                    current = trial
+                else:
+                    lines.append(current)
+                    current = word
+            if current:
+                lines.append(current)
+        return lines
 
 
 # ---------------------------------------------------------------------------
 # Pictograms — one simple hand-drawn icon per story.
-# Each takes the centre of its icon box, a size, and a colour.
+# Each takes the canvas, the centre of its icon box, a size and a colour.
 # ---------------------------------------------------------------------------
-
-def icon_jet(pix, cx, cy, s, colour):
+def draw_jet(cv, cx, cy, s, rgb):
     """An F-16 flying right: fuselage, swept wings, tail fin."""
-    draw_line(pix, cx - s // 2, cy, cx + s // 2, cy - s // 8, colour, 6)
-    draw_line(pix, cx - s // 8, cy - s // 8, cx - s // 4, cy - s // 2, colour, 5)
-    draw_line(pix, cx - s // 8, cy + s // 12, cx - s // 4, cy + s // 3, colour, 5)
-    draw_line(pix, cx - s // 2, cy - s // 8, cx - s // 2 - 8, cy - s // 3, colour, 5)
-    draw_line(pix, cx + s // 4, cy + s // 3, cx + s // 2, cy + s // 3, colour, 5)
-    draw_line(pix, cx + s // 2, cy + s // 3, cx + s // 2 + 12, cy + s // 6, colour, 5)
+    cv.stroke(cx - s // 2, cy, cx + s // 2, cy - s // 8, rgb, 6)
+    cv.stroke(cx - s // 8, cy - s // 8, cx - s // 4, cy - s // 2, rgb, 5)
+    cv.stroke(cx - s // 8, cy + s // 12, cx - s // 4, cy + s // 3, rgb, 5)
+    cv.stroke(cx - s // 2, cy - s // 8, cx - s // 2 - 8, cy - s // 3, rgb, 5)
+    cv.stroke(cx + s // 4, cy + s // 3, cx + s // 2, cy + s // 3, rgb, 5)
+    cv.stroke(cx + s // 2, cy + s // 3, cx + s // 2 + 12, cy + s // 6, rgb, 5)
 
 
-def icon_bitcoin(pix, cx, cy, s, colour):
+def draw_bitcoin(cv, cx, cy, s, rgb):
     """Bitcoin coin with a falling chart arrow beside it."""
-    draw_circle(pix, cx - s // 6, cy, s // 3, colour, filled=True)
-    draw_text(pix, cx - s // 6 - 9, cy - 14, "B", 4, CARD)
-    draw_line(pix, cx + s // 6, cy - s // 4, cx + s // 3, cy, RED, 5)
-    draw_line(pix, cx + s // 3, cy, cx + s // 2, cy + s // 4, RED, 5)
+    cv.disc(cx - s // 6, cy, s // 3, rgb)
+    cv.text(cx - s // 6 - 9, cy - 14, "B", 4, PAL["card"])
+    cv.stroke(cx + s // 6, cy - s // 4, cx + s // 3, cy, PAL["red"], 5)
+    cv.stroke(cx + s // 3, cy, cx + s // 2, cy + s // 4, PAL["red"], 5)
     # Arrowhead at the end of the falling line, pointing down-right.
     tip_x, tip_y = cx + s // 2, cy + s // 4
-    draw_line(pix, tip_x - 14, tip_y - 2, tip_x, tip_y, RED, 5)
-    draw_line(pix, tip_x - 2, tip_y - 14, tip_x, tip_y, RED, 5)
+    cv.stroke(tip_x - 14, tip_y - 2, tip_x, tip_y, PAL["red"], 5)
+    cv.stroke(tip_x - 2, tip_y - 14, tip_x, tip_y, PAL["red"], 5)
 
 
-def icon_gavel(pix, cx, cy, s, colour):
+def draw_gavel(cv, cx, cy, s, rgb):
     """A judge's gavel: angled head, handle, sounding block."""
     hx, hy = cx - s // 6, cy - s // 4
-    draw_line(pix, hx - s // 4, hy - s // 6, hx + s // 4, hy + s // 6, colour, 12)
-    draw_line(pix, hx - s // 4, hy - s // 6 - 8, hx + s // 4, hy + s // 6 - 8,
-              colour, 6)
-    draw_line(pix, hx - s // 4, hy - s // 6 + 8, hx + s // 4, hy + s // 6 + 8,
-              colour, 6)
-    draw_line(pix, hx, hy, cx + s // 6, cy + s // 3, colour, 6)
-    draw_line(pix, cx - s // 3, cy + s // 2, cx + s // 3, cy + s // 2, colour, 6)
+    cv.stroke(hx - s // 4, hy - s // 6, hx + s // 4, hy + s // 6, rgb, 12)
+    cv.stroke(hx - s // 4, hy - s // 6 - 8, hx + s // 4, hy + s // 6 - 8,
+              rgb, 6)
+    cv.stroke(hx - s // 4, hy - s // 6 + 8, hx + s // 4, hy + s // 6 + 8,
+              rgb, 6)
+    cv.stroke(hx, hy, cx + s // 6, cy + s // 3, rgb, 6)
+    cv.stroke(cx - s // 3, cy + s // 2, cx + s // 3, cy + s // 2, rgb, 6)
 
 
-def icon_blast(pix, cx, cy, s, colour):
+def draw_blast(cv, cx, cy, s, rgb):
     """An explosion burst: radiating spikes around a filled core."""
-    draw_circle(pix, cx, cy, s // 6, colour, filled=True)
+    cv.disc(cx, cy, s // 6, rgb)
     for dx, dy in ((-1, -1), (0, -1), (1, -1), (-1, 0),
                    (1, 0), (-1, 1), (0, 1), (1, 1)):
-        draw_line(pix, cx + dx * s // 5, cy + dy * s // 5,
-                  cx + dx * s // 2, cy + dy * s // 2, colour, 5)
-    draw_circle(pix, cx, cy, s // 3, colour, thick=4)
+        cv.stroke(cx + dx * s // 5, cy + dy * s // 5,
+                  cx + dx * s // 2, cy + dy * s // 2, rgb, 5)
+    cv.ring(cx, cy, s // 3, rgb, 4)
 
 
-def icon_warning(pix, cx, cy, s, colour):
+def draw_warning(cv, cx, cy, s, rgb):
     """A warning triangle with an exclamation mark: unrest toll."""
     half = s // 2
-    draw_line(pix, cx, cy - half, cx - half, cy + half, colour, 5)
-    draw_line(pix, cx, cy - half, cx + half, cy + half, colour, 5)
-    draw_line(pix, cx - half, cy + half, cx + half, cy + half, colour, 5)
-    draw_text(pix, cx - 7, cy - 18, "!", 5, colour)
+    cv.stroke(cx, cy - half, cx - half, cy + half, rgb, 5)
+    cv.stroke(cx, cy - half, cx + half, cy + half, rgb, 5)
+    cv.stroke(cx - half, cy + half, cx + half, cy + half, rgb, 5)
+    cv.text(cx - 7, cy - 18, "!", 5, rgb)
 
 
-def icon_chip(pix, cx, cy, s, colour):
+def draw_chip(cv, cx, cy, s, rgb):
     """A microchip: square body, inner die, pins on all four sides."""
     half = s // 3
-    rect_outline(pix, cx - half, cy - half, half * 2, half * 2, colour, 5)
-    rect_outline(pix, cx - half // 2, cy - half // 2, half, half, colour, 4)
+    cv.frame(cx - half, cy - half, half * 2, half * 2, rgb, 5)
+    cv.frame(cx - half // 2, cy - half // 2, half, half, rgb, 4)
     for k in range(-1, 2):
         off = k * half // 2
-        draw_line(pix, cx + off, cy - half, cx + off, cy - half - 12, colour, 4)
-        draw_line(pix, cx + off, cy + half, cx + off, cy + half + 12, colour, 4)
-        draw_line(pix, cx - half, cy + off, cx - half - 12, cy + off, colour, 4)
-        draw_line(pix, cx + half, cy + off, cx + half + 12, cy + off, colour, 4)
+        cv.stroke(cx + off, cy - half, cx + off, cy - half - 12, rgb, 4)
+        cv.stroke(cx + off, cy + half, cx + off, cy + half + 12, rgb, 4)
+        cv.stroke(cx - half, cy + off, cx - half - 12, cy + off, rgb, 4)
+        cv.stroke(cx + half, cy + off, cx + half + 12, cy + off, rgb, 4)
 
 
 ICONS = {
-    "jet": icon_jet,
-    "bitcoin": icon_bitcoin,
-    "gavel": icon_gavel,
-    "blast": icon_blast,
-    "warning": icon_warning,
-    "chip": icon_chip,
+    "jet": draw_jet,
+    "bitcoin": draw_bitcoin,
+    "gavel": draw_gavel,
+    "blast": draw_blast,
+    "warning": draw_warning,
+    "chip": draw_chip,
 }
 
+
 # ---------------------------------------------------------------------------
-# The six stories of Saturday 5 December 2026
+# The six stories of Friday 5 December 2026
 #
 # Sources (all first reported overnight 4-5 December 2026, i.e. 5 December
 # in Asia-Pacific time zones and early 5 December UTC):
@@ -309,111 +307,110 @@ ICONS = {
 #   6. TSMC - South China Morning Post
 # ---------------------------------------------------------------------------
 STORIES = [
-    ("F-16 DOWN IN HORMUZ",
-     "US jet goes down near Iran, pilot rescued by drone boat",
-     "jet", (13, 110, 139)),
-    ("BITCOIN BELOW $50,000",
-     "Bitcoin falls under $50,000 for first time since 2024",
-     "bitcoin", (221, 120, 31)),
-    ("BOLTON JAILED",
-     "Ex-Trump adviser gets six months over classified notes",
-     "gavel", (180, 38, 38)),
-    ("LEBANON GRENADE ATTACK",
-     "Three soldiers hurt amid Hezbollah protests in Beirut",
-     "blast", (106, 27, 154)),
-    ("PAPUA UNREST TOLL 62",
-     "Death toll rises to 62 after independence anniversary",
-     "warning", (180, 120, 20)),
-    ("TSMC PLEDGES $100BN",
-     "Chip giant adds $100 billion to its US investment",
-     "chip", (46, 125, 50)),
+    {"title": "F-16 DOWN IN HORMUZ",
+     "deck": "US jet goes down near Iran, pilot rescued by drone boat",
+     "icon": "jet", "colour": (13, 110, 139)},
+    {"title": "BITCOIN BELOW $50,000",
+     "deck": "Bitcoin falls under $50,000 for first time since 2024",
+     "icon": "bitcoin", "colour": (221, 120, 31)},
+    {"title": "BOLTON JAILED",
+     "deck": "Ex-Trump adviser gets six months over classified notes",
+     "icon": "gavel", "colour": (180, 38, 38)},
+    {"title": "LEBANON GRENADE ATTACK",
+     "deck": "Three soldiers hurt amid Hezbollah protests in Beirut",
+     "icon": "blast", "colour": (106, 27, 154)},
+    {"title": "PAPUA UNREST TOLL 62",
+     "deck": "Death toll rises to 62 after independence anniversary",
+     "icon": "warning", "colour": (180, 120, 20)},
+    {"title": "TSMC PLEDGES $100BN",
+     "deck": "Chip giant adds $100 billion to its US investment",
+     "icon": "chip", "colour": (46, 125, 50)},
 ]
 
 TITLE = "THE WORLD IN ONE DAY"
 DATE_LINE = "SATURDAY, 5 DECEMBER 2026"
+HEADER_H = 132
 
 
 # ---------------------------------------------------------------------------
 # Layout
 # ---------------------------------------------------------------------------
-def draw_header(pix):
-    fill_rect(pix, 0, 0, WIDTH, 132, HEADER_BG)
-    title_x = (WIDTH - text_width(TITLE, 5)) // 2
-    draw_text(pix, title_x, 26, TITLE, 5, HEADER_FG)
-    date_x = (WIDTH - text_width(DATE_LINE, 3)) // 2
-    draw_text(pix, date_x, 84, DATE_LINE, 3, GOLD)
-    fill_rect(pix, 0, 128, WIDTH, 4, GOLD)
+def draw_masthead(cv):
+    cv.fill(0, 0, W, HEADER_H, PAL["header"])
+    tx = (W - cv.measure(TITLE, 5)) // 2
+    cv.text(tx, 26, TITLE, 5, PAL["header_text"])
+    dx = (W - cv.measure(DATE_LINE, 3)) // 2
+    cv.text(dx, 84, DATE_LINE, 3, PAL["gold"])
+    cv.fill(0, HEADER_H - 4, W, 4, PAL["gold"])
 
 
-def draw_panel(pix, x, y, w, h, headline, subtext, icon_name, accent):
-    fill_rect(pix, x, y, w, h, CARD)
-    rect_outline(pix, x, y, w, h, LINE, 2)
-    fill_rect(pix, x, y, 10, h, accent)
+def draw_story(cv, x, y, w, h, story):
+    cv.fill(x, y, w, h, PAL["card"])
+    cv.frame(x, y, w, h, PAL["line"], 2)
+    cv.fill(x, y, 10, h, story["colour"])
 
     # Icon on the left, centred in its box.
-    icon_cx = x + 72
-    icon_cy = y + h // 2
-    ICONS[icon_name](pix, icon_cx, icon_cy, 96, accent)
-    draw_line(pix, x + 132, y + 28, x + 132, y + h - 28, LINE, 2)
+    icon_cx, icon_cy = x + 72, y + h // 2
+    ICONS[story["icon"]](cv, icon_cx, icon_cy, 96, story["colour"])
+    cv.stroke(x + 132, y + 28, x + 132, y + h - 28, PAL["line"], 2)
 
-    # Headline (scale 3) then subtext (scale 2), wrapped to the text column.
+    # Headline (scale 3) then deck (scale 2), wrapped to the text column.
     tx = x + 152
     text_w = x + w - 20 - tx
     ty = y + 26
-    for line in wrap_text(headline, text_w, 3):
-        draw_text(pix, tx, ty, line, 3, INK)
+    for line in cv.wrap(story["title"], text_w, 3):
+        cv.text(tx, ty, line, 3, PAL["ink"])
         ty += 3 * 7 + 8
     ty += 8
-    for line in wrap_text(subtext, text_w, 2):
-        draw_text(pix, tx, ty, line, 2, BODY)
+    for line in cv.wrap(story["deck"], text_w, 2):
+        cv.text(tx, ty, line, 2, PAL["body"])
         ty += 2 * 7 + 6
 
 
-def build_image():
-    pix = new_canvas()
-    draw_header(pix)
+def render():
+    cv = Canvas(W, H, PAL["paper"])
+    draw_masthead(cv)
     margin, gap = 16, 16
-    panel_w = (WIDTH - 2 * margin - gap) // 2
-    panel_h = (HEIGHT - 132 - 2 * margin - 2 * gap) // 3
-    for i, (headline, subtext, icon_name, accent) in enumerate(STORIES):
+    panel_w = (W - 2 * margin - gap) // 2
+    panel_h = (H - HEADER_H - 2 * margin - 2 * gap) // 3
+    for i, story in enumerate(STORIES):
         col, row = i % 2, i // 2
-        px = margin + col * (panel_w + gap)
-        py = 132 + margin + row * (panel_h + gap)
-        draw_panel(pix, px, py, panel_w, panel_h,
-                   headline, subtext, icon_name, accent)
-    return pix
+        draw_story(cv,
+                   margin + col * (panel_w + gap),
+                   HEADER_H + margin + row * (panel_h + gap),
+                   panel_w, panel_h, story)
+    return cv
 
 
 # ---------------------------------------------------------------------------
 # PNG encoder — zlib + struct only, deterministic output
 # ---------------------------------------------------------------------------
-def _chunk(kind, data):
+def _png_chunk(kind, data):
     crc = zlib.crc32(kind + data) & 0xFFFFFFFF
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", crc)
 
 
-def encode_png(pix):
+def encode_png(cv):
     raw = bytearray()
-    for y in range(HEIGHT):
+    for y in range(H):
         raw.append(0)  # filter: none
-        start = y * WIDTH * 3
-        raw += pix[start:start + WIDTH * 3]
-    ihdr = struct.pack(">IIBBBBB", WIDTH, HEIGHT, 8, 2, 0, 0, 0)
+        start = y * W * 3
+        raw += cv.pixels[start:start + W * 3]
+    ihdr = struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)
     return (
         b"\x89PNG\r\n\x1a\n"
-        + _chunk(b"IHDR", ihdr)
-        + _chunk(b"IDAT", zlib.compress(bytes(raw), 9))
-        + _chunk(b"IEND", b"")
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+        + _png_chunk(b"IEND", b"")
     )
 
 
 def main(argv):
     out_path = argv[1] if len(argv) > 1 else DEFAULT_OUTPUT
-    pix = build_image()
-    data = encode_png(pix)
+    data = encode_png(render())
     with open(out_path, "wb") as fh:
         fh.write(data)
-    print("wrote %s (%dx%d, %d bytes)" % (out_path, WIDTH, HEIGHT, len(data)))
+    print("wrote %s (%dx%d, %d bytes)" % (out_path, W, H, len(data)))
 
 
 if __name__ == "__main__":
